@@ -31,7 +31,7 @@ import {
   type TimeOfDay,
 } from './types/game';
 import { CAR_LIST, CAR_SPECS, getInitialTuning, saveCarTuning } from './game/cars';
-import { useMultiplayer } from './network/useMultiplayer';
+import { sanitizeRoomCode, useMultiplayer } from './network/useMultiplayer';
 import {
   GameViewport,
   type GearControlActions,
@@ -68,6 +68,18 @@ function loadInitialCarId(): CarId {
   return 'valkyrie';
 }
 
+function loadInitialRoomCode(): string {
+  if (typeof window === 'undefined') return 'global';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get('room');
+    if (fromUrl) return sanitizeRoomCode(fromUrl);
+  } catch {
+    // ignore
+  }
+  return 'global';
+}
+
 function detectTouchOrTablet(): boolean {
   if (typeof window === 'undefined') return false;
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
@@ -77,6 +89,7 @@ function detectTouchOrTablet(): boolean {
 
 export default function App() {
   const [driverName, setDriverName] = useState<string>(loadDriverName);
+  const [roomCode, setRoomCode] = useState<string>(loadInitialRoomCode);
   const [carId, setCarId] = useState<CarId>(loadInitialCarId);
   const [tuning, setTuning] = useState<CarTuning>(() => getInitialTuning(loadInitialCarId()));
 
@@ -243,6 +256,7 @@ export default function App() {
 
   const {
     connected,
+    roomCode: activeRoomCode,
     remotePlayers,
     remotePlayersMapRef,
     chatMessages,
@@ -254,10 +268,29 @@ export default function App() {
     driverName,
     carId,
     tuning,
+    roomCode,
     getInitialTransform,
     onRejoinResetSpawn: handleRejoinResetSpawn,
     onRemoteHorn: handleRemoteHorn,
   });
+
+  const handleChangeRoomCode = useCallback((nextRaw: string) => {
+    const clean = sanitizeRoomCode(nextRaw);
+    setRoomCode(clean);
+    setTrackedPlayerId(null);
+    setUnreadChat(0);
+    try {
+      const url = new URL(window.location.href);
+      if (clean === 'global') {
+        url.searchParams.delete('room');
+      } else {
+        url.searchParams.set('room', clean);
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // ignore
+    }
+  }, []);
 
   // Track unread chat messages when chat drawer is closed
   const lastChatCountRef = useRef(0);
@@ -655,6 +688,7 @@ export default function App() {
       <CommsPanel
         isOpen={chatOpen}
         connected={connected}
+        roomCode={activeRoomCode}
         driverName={driverName}
         carName={`${activeCarSpec.make} ${activeCarSpec.name}`}
         localCoords={{ x: telemetry.x, z: telemetry.z, heading: telemetry.heading }}
@@ -663,6 +697,7 @@ export default function App() {
         chatMessages={chatMessages}
         trackedPlayerId={trackedPlayerId}
         requestedTab={commsTabRequest}
+        onChangeRoomCode={handleChangeRoomCode}
         onUpdateDriverName={handleUpdateDriverName}
         onSendChat={sendChat}
         onTrackPlayer={setTrackedPlayerId}

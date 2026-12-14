@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  Copy,
   Crosshair,
   Map as MapIcon,
   MapPin,
@@ -13,11 +15,13 @@ import {
 import type { ChatMessage, RemotePlayer } from '../types/game';
 import { CAR_SPECS } from '../game/cars';
 import { getZoneAt } from '../game/world';
+import { sanitizeRoomCode } from '../network/useMultiplayer';
 import { WorldOverviewMap } from './WorldOverviewMap';
 
 interface CommsPanelProps {
   isOpen: boolean;
   connected: boolean;
+  roomCode: string;
   driverName: string;
   carName: string;
   localCoords: { x: number; z: number; heading: number };
@@ -26,6 +30,7 @@ interface CommsPanelProps {
   chatMessages: ChatMessage[];
   trackedPlayerId: string | null;
   requestedTab?: { tab: 'chat' | 'drivers'; seq: number } | null;
+  onChangeRoomCode: (room: string) => void;
   onUpdateDriverName: (name: string) => void;
   onSendChat: (text: string) => void;
   onTrackPlayer: (playerId: string | null) => void;
@@ -57,6 +62,7 @@ export function formatDistanceAndBearing(
 export const CommsPanel: React.FC<CommsPanelProps> = ({
   isOpen,
   connected,
+  roomCode,
   driverName,
   carName,
   localCoords,
@@ -65,6 +71,7 @@ export const CommsPanel: React.FC<CommsPanelProps> = ({
   chatMessages,
   trackedPlayerId,
   requestedTab,
+  onChangeRoomCode,
   onUpdateDriverName,
   onSendChat,
   onTrackPlayer,
@@ -76,6 +83,8 @@ export const CommsPanel: React.FC<CommsPanelProps> = ({
   const [view, setView] = useState<'chat' | 'drivers'>('chat');
   const [draft, setDraft] = useState('');
   const [nameDraft, setNameDraft] = useState(driverName);
+  const [roomDraft, setRoomDraft] = useState(roomCode);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const [playerQuery, setPlayerQuery] = useState('');
   const [showOverviewMap, setShowOverviewMap] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -85,6 +94,10 @@ export const CommsPanel: React.FC<CommsPanelProps> = ({
   useEffect(() => {
     setNameDraft(driverName);
   }, [driverName]);
+
+  useEffect(() => {
+    setRoomDraft(roomCode);
+  }, [roomCode]);
 
   useEffect(() => {
     if (requestedTab) {
@@ -173,9 +186,60 @@ export const CommsPanel: React.FC<CommsPanelProps> = ({
     }
   };
 
+  const commitRoom = () => {
+    const clean = sanitizeRoomCode(roomDraft);
+    setRoomDraft(clean);
+    if (clean !== roomCode) {
+      onChangeRoomCode(clean);
+    }
+  };
+
+  const handleCopyInvite = () => {
+    try {
+      const url = new URL(window.location.href);
+      if (roomCode === 'global') {
+        url.searchParams.delete('room');
+      } else {
+        url.searchParams.set('room', roomCode);
+      }
+      const inviteText = url.toString();
+      const markCopied = () => {
+        setCopiedInvite(true);
+        window.setTimeout(() => setCopiedInvite(false), 1800);
+      };
+      const fallbackCopy = () => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = inviteText;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          markCopied();
+        } catch {
+          // ignore
+        }
+      };
+
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard
+          .writeText(inviteText)
+          .then(markCopied)
+          .catch(fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <aside
-      aria-label="Server Text Chat and Online Players"
+      aria-label="Live Text Chat and Online Players"
       className="fixed inset-x-2 sm:inset-x-auto sm:left-4 bottom-20 sm:bottom-24 w-auto sm:w-[390px] max-h-[72vh] z-25 flex flex-col bg-[#0B0E14]/95 border border-white/12 rounded-xl shadow-2xl overflow-hidden pointer-events-auto"
     >
       {/* Header */}
@@ -189,7 +253,7 @@ export const CommsPanel: React.FC<CommsPanelProps> = ({
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            Server Chat
+            Live Chat
           </button>
           <button
             type="button"
@@ -213,28 +277,74 @@ export const CommsPanel: React.FC<CommsPanelProps> = ({
         </button>
       </div>
 
-      {/* Driver Handle Strip */}
-      <div className="px-3.5 py-2 bg-white/[0.02] border-b border-white/10 flex items-center justify-between gap-2 text-xs">
-        <label htmlFor="driver-name-input" className="text-slate-400 whitespace-nowrap">
-          Driver Handle
-        </label>
-        <input
-          id="driver-name-input"
-          type="text"
-          maxLength={20}
-          value={nameDraft}
-          onChange={(e) => setNameDraft(e.target.value)}
-          onBlur={commitName}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              commitName();
-              (e.target as HTMLInputElement).blur();
-            }
-          }}
-          onFocus={() => onInputFocusChange(true)}
-          onBlurCapture={() => onInputFocusChange(false)}
-          className="w-44 px-2.5 py-1.5 rounded-md bg-white/5 border border-white/12 text-white text-xs focus:outline-none focus:border-cyan-400"
-        />
+      {/* Driver Handle & P2P Room Strip */}
+      <div className="px-3.5 py-2 bg-white/[0.02] border-b border-white/10 space-y-1.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="driver-name-input" className="text-slate-400 whitespace-nowrap">
+            Driver Handle
+          </label>
+          <input
+            id="driver-name-input"
+            type="text"
+            maxLength={20}
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={commitName}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitName();
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            onFocus={() => onInputFocusChange(true)}
+            onBlurCapture={() => onInputFocusChange(false)}
+            className="w-44 px-2.5 py-1.5 rounded-md bg-white/5 border border-white/12 text-white text-xs focus:outline-none focus:border-cyan-400"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="p2p-room-input" className="text-slate-400 whitespace-nowrap">
+            Lobby Room
+          </label>
+          <div className="flex items-center gap-1.5">
+            <input
+              id="p2p-room-input"
+              type="text"
+              maxLength={20}
+              value={roomDraft}
+              placeholder="global"
+              onChange={(e) => setRoomDraft(e.target.value)}
+              onBlur={commitRoom}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitRoom();
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              onFocus={() => onInputFocusChange(true)}
+              onBlurCapture={() => onInputFocusChange(false)}
+              className="w-28 px-2.5 py-1 rounded-md bg-white/5 border border-white/12 text-cyan-300 font-mono-num text-xs focus:outline-none focus:border-cyan-400"
+            />
+            <button
+              type="button"
+              onClick={handleCopyInvite}
+              title="Copy Room Invite Link"
+              className="px-2 py-1 rounded-md bg-white/6 hover:bg-white/14 border border-white/12 text-slate-200 text-[11px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              {copiedInvite ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" />
+                  <span>Invite</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
       </div>
 
       {view === 'chat' ? (
@@ -243,12 +353,12 @@ export const CommsPanel: React.FC<CommsPanelProps> = ({
           <div className="flex-1 min-h-[180px] max-h-[290px] overflow-y-auto hud-scroll p-3.5 space-y-2 text-xs">
             {!connected && (
               <div className="text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
-                Connecting to multiplayer server...
+                Connecting to PeerJS lobby...
               </div>
             )}
             {chatMessages.length === 0 && connected && (
               <div className="text-slate-400 py-4 text-center">
-                No messages yet. Say hello to other drivers in the server.
+                No messages yet. Say hello to other drivers in {roomCode}.
               </div>
             )}
             {chatMessages.map((msg) => (
@@ -273,7 +383,7 @@ export const CommsPanel: React.FC<CommsPanelProps> = ({
               type="text"
               value={draft}
               maxLength={240}
-              placeholder="Message everyone in server..."
+              placeholder={`Message drivers in ${roomCode}...`}
               onChange={(e) => setDraft(e.target.value)}
               onFocus={() => onInputFocusChange(true)}
               onBlur={() => onInputFocusChange(false)}

@@ -177,50 +177,11 @@ export interface TuningPreset {
   tuning: Partial<CarTuning>;
 }
 
-export type ServerToClientMessage =
+export type PeerPacket =
   | {
-      type: 'welcome';
-      playerId: string;
-      players: RemotePlayer[];
-      chatHistory: ChatMessage[];
-    }
-  | {
-      type: 'player:joined';
+      type: 'hello';
       player: RemotePlayer;
-    }
-  | {
-      type: 'player:left';
-      playerId: string;
-    }
-  | {
-      type: 'player:state';
-      playerId: string;
-      state: PlayerTransform;
-    }
-  | {
-      type: 'player:profile';
-      playerId: string;
-      name: string;
-      carId: CarId;
-      tuning: CarTuning;
-    }
-  | {
-      type: 'player:horn';
-      playerId: string;
-      active: boolean;
-    }
-  | {
-      type: 'chat:message';
-      message: ChatMessage;
-    };
-
-export type ClientToServerMessage =
-  | {
-      type: 'join';
-      name: string;
-      carId: CarId;
-      tuning: CarTuning;
-      state: PlayerTransform;
+      chatHistory: ChatMessage[];
     }
   | {
       type: 'state';
@@ -238,5 +199,26 @@ export type ClientToServerMessage =
     }
   | {
       type: 'chat';
-      text: string;
+      message: ChatMessage;
+    }
+  | {
+      type: 'ping';
+    }
+  | {
+      type: 'bye';
+    }
+  | {
+      type: 'beacon:hello';
+      peerId: string;
+    }
+  | {
+      type: 'beacon:directory';
+      beaconSlot: number;
+      hostPersonalId: string;
+      peerIds: string[];
+      chatHistory: ChatMessage[];
+    }
+  | {
+      type: 'beacon:peer-joined';
+      peerId: string;
     };

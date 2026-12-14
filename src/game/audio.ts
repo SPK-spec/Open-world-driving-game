@@ -103,11 +103,16 @@ export class ProceduralCarAudio {
 
   public unlock(): void {
     if (this.initialized) {
-      if (this.ctx) {
+      if (this.ctx && (this.ctx.state as string) !== 'closed') {
         if ((this.ctx.state as string) !== 'running') {
-          void this.ctx.resume().then(() => {
-            if (this.ctx) this.kickSilentBuffer(this.ctx);
-          });
+          void this.ctx
+            .resume()
+            .then(() => {
+              if (this.ctx && (this.ctx.state as string) === 'running') {
+                this.kickSilentBuffer(this.ctx);
+              }
+            })
+            .catch(() => {});
         }
         if (this.masterGain) {
           this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
@@ -121,10 +126,15 @@ export class ProceduralCarAudio {
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
-    const ctx = new AudioCtx();
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioCtx();
+    } catch {
+      return;
+    }
     this.ctx = ctx;
     if ((ctx.state as string) !== 'running') {
-      void ctx.resume();
+      void ctx.resume().catch(() => {});
     }
     this.kickSilentBuffer(ctx);
 
@@ -484,11 +494,12 @@ export class ProceduralCarAudio {
     }
 
     // Auto-recover from browser-suspended or iOS-interrupted AudioContext whenever driving
+    if ((this.ctx.state as string) === 'closed') return;
     if (
       (this.ctx.state as string) !== 'running' &&
       (params.throttle > 0.04 || params.speedKmh > 1.5 || params.boosting)
     ) {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
 
     const now = this.ctx.currentTime;
@@ -771,7 +782,9 @@ export class ProceduralCarAudio {
       // ignore
     }
     if (this.ctx) {
-      void this.ctx.close();
+      if ((this.ctx.state as string) !== 'closed') {
+        void this.ctx.close().catch(() => {});
+      }
       this.ctx = null;
     }
     this.initialized = false;
